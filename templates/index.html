@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Image Enhancement</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;0,9..40,700;1,9..40,400&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+
+<body>
+  <main>
+    <header>
+      <h1>Smart Image Enhancement</h1>
+      <p>
+        Adaptive pipeline: noise estimate → denoising, low contrast → histogram equalization,
+        low sharpness → unsharp masking. Metrics and decisions update per image.
+      </p>
+    </header>
+
+    <section class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload image">
+      <input type="file" id="file" accept="image/*" />
+      <p>Drag and drop an image here, or <strong>browse</strong></p>
+      <p class="hint">PNG, JPEG, WebP — processed in your browser via the local server</p>
+      <div class="actions">
+        <button type="button" id="btnProcess" disabled>Enhance</button>
+        <button type="button" class="secondary" id="btnClear">Clear</button>
+      </div>
+    </section>
+
+    <div class="status" id="status"></div>
+
+    <div class="panels" id="panels" hidden>
+      <article class="panel">
+        <h2>Original</h2>
+        <div class="body">
+          <img id="imgOriginal" alt="Original upload" />
+        </div>
+      </article>
+      <article class="panel">
+        <h2>Enhanced</h2>
+        <div class="body">
+          <img id="imgEnhanced" alt="Enhanced result" />
+        </div>
+      </article>
+    </div>
+
+    <article class="panel" id="infoPanel" style="margin-top: 1.5rem" hidden>
+      <h2>Analysis &amp; decisions</h2>
+      <div class="body">
+        <ul class="metrics" id="metrics"></ul>
+        <div class="decisions">
+          <h3>Applied steps</h3>
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+    </article>
+
+    <footer>Smart Image Enhancement System</footer>
+  </main>
+
+  <script>
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("file");
+    const btnProcess = document.getElementById("btnProcess");
+    const btnClear = document.getElementById("btnClear");
+    const status = document.getElementById("status");
+    const panels = document.getElementById("panels");
+    const infoPanel = document.getElementById("infoPanel");
+    const imgOriginal = document.getElementById("imgOriginal");
+    const imgEnhanced = document.getElementById("imgEnhanced");
+    const metricsEl = document.getElementById("metrics");
+    const chipsEl = document.getElementById("chips");
+
+    let selectedFile = null;
+    let objectUrl = null;
+
+    function setStatus(msg, isError) {
+      status.textContent = msg || "";
+      status.classList.toggle("error", !!isError);
+    }
+
+    function revokeObjectUrl() {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+    }
+
+    function clearPreview() {
+      revokeObjectUrl();
+      selectedFile = null;
+      fileInput.value = "";
+      btnProcess.disabled = true;
+      panels.hidden = true;
+      infoPanel.hidden = true;
+      imgOriginal.removeAttribute("src");
+      imgEnhanced.removeAttribute("src");
+      metricsEl.innerHTML = "";
+      chipsEl.innerHTML = "";
+      setStatus("");
+    }
+
+    function onFile(file) {
+      if (!file || !file.type.startsWith("image/")) {
+        setStatus("Please choose an image file.", true);
+        return;
+      }
+      selectedFile = file;
+      revokeObjectUrl();
+      objectUrl = URL.createObjectURL(file);
+      imgOriginal.src = objectUrl;
+      panels.hidden = false;
+      infoPanel.hidden = true;
+      btnProcess.disabled = false;
+      setStatus('Ready. Click "Enhance" to run adaptive processing.');
+    }
+
+    dropzone.addEventListener("click", (e) => {
+      if (e.target === btnProcess || e.target === btnClear) return;
+      fileInput.click();
+    });
+
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (f) onFile(f);
+    });
+
+    ["dragenter", "dragover"].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+      });
+    });
+    dropzone.addEventListener("drop", (e) => {
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) onFile(f);
+    });
+
+    btnClear.addEventListener("click", clearPreview);
+
+    btnProcess.addEventListener("click", async () => {
+      if (!selectedFile) return;
+      btnProcess.disabled = true;
+      setStatus("Processing…");
+      const fd = new FormData();
+      fd.append("image", selectedFile);
+      try {
+        const res = await fetch("/process", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        imgEnhanced.src = "data:image/jpeg;base64," + data.image_base64;
+        infoPanel.hidden = false;
+        metricsEl.innerHTML = "";
+        (data.metrics || []).forEach((m) => {
+          const li = document.createElement("li");
+          li.innerHTML =
+            '<span class="label"></span><span class="value"></span>';
+          li.querySelector(".label").textContent = m.label;
+          li.querySelector(".value").textContent = m.value;
+          metricsEl.appendChild(li);
+        });
+        chipsEl.innerHTML = "";
+        const steps = [
+          { key: "denoise", label: "Denoising" },
+          { key: "equalize", label: "Histogram equalization" },
+          { key: "sharpen", label: "Sharpening" },
+        ];
+        steps.forEach((s) => {
+          const span = document.createElement("span");
+          span.className = "chip " + (data.applied[s.key] ? "on" : "off");
+          span.textContent = s.label + (data.applied[s.key] ? " · applied" : " · skipped");
+          chipsEl.appendChild(span);
+        });
+        setStatus("Done.");
+      } catch (err) {
+        setStatus(err.message || "Request failed", true);
+      } finally {
+        btnProcess.disabled = false;
+      }
+    });
+  </script>
+</body>
+
+</html>
